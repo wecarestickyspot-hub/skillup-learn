@@ -1,26 +1,40 @@
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  /* Base Theme (VS Code / GitHub Dark Feel) */
+  --color-bg-main: #0F1420;
+  --color-bg-surface: #1A2233;
+  --color-text-primary: #E8ECF4;
+  --color-text-muted: #8A93A8;
+
+  /* Category Accents (Duolingo Style Progression) */
+  --color-cat-html: #E96D3F;
+  --color-cat-css: #4F9DDE;
+  --color-cat-js: #F4C542;
+  --color-cat-python: #3FBF7F;
+  --color-cat-sql: #B57BEE;
+  --color-cat-ds: #FF6B9D;
+
+  /* Gamification / System Colors */
+  --color-sys-success: #3FBF7F;
+  --color-sys-error: #E85D5D;
+  --color-sys-xp: #F4C542;
+  
+  /* Primary CTA color (Using Data Science pink for maximum attention on buttons) */
+  --color-primaryNeon: #FF6B9D; 
+  --color-glassBorder: rgba(232, 236, 244, 0.05); /* Soft border */
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  body {
+    @apply bg-bg-main text-text-primary min-h-screen antialiased;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .glass-card {
+    /* Naya premium surface color */
+    @apply bg-bg-surface border border-glassBorder rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.4)];
+  }
 }

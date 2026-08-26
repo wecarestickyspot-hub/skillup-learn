@@ -1,0 +1,406 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql" // Pehle yahan "sqlite" likha tha
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL") // Neon cloud ke liye yeh zaroori hai
+}
+
+// ------------------------------------------------------
+// 1. NextAuth Mandatory Models (Account, Session, User)
+// ------------------------------------------------------
+
+model Account {
+  id                 String  @id @default(cuid())
+  userId             String
+  type               String
+  provider           String
+  providerAccountId  String
+  refresh_token      String?
+  access_token       String?
+  expires_at         Int?
+  token_type         String?
+  scope              String?
+  id_token           String?
+  session_state      String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model User {
+  id            String            @id @default(cuid())
+  name          String?
+  email         String?           @unique
+  emailVerified DateTime?
+  password      String?   
+  image         String?
+  
+  isBanned      Boolean           @default(false)
+  role          String            @default("STUDENT") // Controlled Vocabulary: "STUDENT", "EDITOR", "SUPER_ADMIN"
+  
+  // Relations
+  accounts      Account[]
+  sessions      Session[]
+  quizScores    QuizScore[]
+  bookmarks     Bookmark[]
+  
+  // Security Tracking
+  loginLogs     LoginLog[]
+  auditLogs     AuditLog[]
+
+  // Analytics Relations
+  topicProgresses  TopicProgress[]
+  questionAttempts QuestionAttempt[]
+  
+  // Gamification & Badges
+  badges        Badge[]
+  
+  // Content Versions authored by user
+  topicVersions TopicVersion[]
+  
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  abTests       ABTestAssignment[]
+  notifications Notification[]
+  xpTransactions XPTransaction[]
+}
+
+// ------------------------------------------------------
+// 2. Platform Core Models
+// ------------------------------------------------------
+
+// 🔴 FIX 1: QuizScore now strictly linked to Topic with proper foreign keys & indexes
+model QuizScore {
+  id          String   @id @default(cuid())
+  topicId     String
+  topic       Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  
+  score       Int      
+  totalMarks  Int
+  
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  createdAt   DateTime @default(now())
+
+  @@index([topicId])
+  @@index([userId])
+  @@index([userId, createdAt])
+}
+
+// 🔴 FIX 2: Bookmark now strictly linked to Topic (prevents stale slug issues)
+model Bookmark {
+  id          String   @id @default(cuid())
+  
+  topicId     String
+  topic       Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, topicId]) 
+  @@index([topicId])
+  @@index([userId])
+}
+
+model Lead {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  createdAt DateTime @default(now())
+}
+
+model LoginLog {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ipAddress String?
+  userAgent String?  
+  status    String   // Controlled: "SUCCESS" | "FAILED"
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  action    String   // Controlled: e.g., "DELETED_USER", "UPDATED_COURSE"
+  details   String   // JSON stringified payload
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+}
+
+model Topic {
+  id            String             @id @default(cuid())
+  title         String             
+  slug          String             @unique 
+  content       String             
+
+  category      String             @default("HTML") // Controlled via Zod constants
+  
+  isPublished   Boolean            @default(false) 
+  order         Int                @default(0)     
+  
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  
+  language      String             @default("hinglish") // Controlled: 'hinglish', 'english', 'hindi'
+  translationId String?            
+  
+  // Self-relation for translations structure
+  translationOf Topic?             @relation("TopicTranslations", fields: [translationId], references: [id], onDelete: SetNull)
+  translations  Topic[]            @relation("TopicTranslations")
+
+  // Relations with strict cascade protection
+  versions      TopicVersion[]
+  questions     Question[]
+  progresses    TopicProgress[]
+  quizScores    QuizScore[]
+  bookmarks     Bookmark[]
+
+  @@index([category, order])
+  @@index([isPublished, category])
+  @@index([translationId])
+}
+
+// 🔴 FIX 3: TopicVersion.savedBy converted to strict relation `savedById` -> `User.id`
+model TopicVersion {
+  id        String   @id @default(cuid())
+  topicId   String
+  topic     Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  
+  savedById String
+  savedBy   User     @relation(fields: [savedById], references: [id], onDelete: Restrict)
+  
+  content   String   
+  createdAt DateTime @default(now())
+
+  @@index([topicId])
+  @@index([savedById])
+}
+
+model Question {
+  id            String            @id @default(cuid())
+  question      String   
+  options       String   
+  correctAnswer Int      
+  explanation   String?  
+  
+  difficulty    String            @default("BEGINNER") // Controlled: "BEGINNER", "INTERMEDIATE", "ADVANCED"
+  isPublished   Boolean           @default(true)       
+  
+  topicId       String
+  topic         Topic             @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  
+  attempts      QuestionAttempt[]
+  
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([topicId])
+}
+
+// ------------------------------------------------------
+// 3. Analytics & Telemetry Engine
+// ------------------------------------------------------
+
+model TopicProgress {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topicId   String
+  topic     Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  
+  status    String   @default("STARTED") // Controlled: "STARTED", "COMPLETED"
+  timeSpent Int      @default(0)         
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, topicId])
+  @@index([userId])
+  @@index([topicId])
+}
+
+// 🔴 FIX 5: High-growth table optimization with extensive indexing
+model QuestionAttempt {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  
+  isCorrect  Boolean
+  
+  createdAt  DateTime @default(now())
+
+  @@index([questionId])
+  @@index([userId])
+  @@index([createdAt])
+  @@index([questionId, isCorrect])
+  @@index([questionId, createdAt])
+  @@index([userId, createdAt])
+}
+
+// ------------------------------------------------------
+// 4. Gamification & Engagement Engine
+// ------------------------------------------------------
+
+model PlatformSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique 
+  value     String   
+  updatedAt DateTime @updatedAt
+}
+
+model Badge {
+  id          String   @id @default(cuid())
+  name        String   
+  icon        String?  
+  description String?
+  
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  awardedAt   DateTime @default(now())
+
+  @@unique([userId, name]) 
+  @@index([userId])
+}
+
+// ------------------------------------------------------
+// 5. A/B Testing Engine
+// ------------------------------------------------------
+model ABTestAssignment {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  experimentName String   
+  variant        String   
+  createdAt      DateTime @default(now())
+
+  @@unique([userId, experimentName])
+  @@index([userId])
+}
+
+// ------------------------------------------------------
+// 6. Feature Flags Engine
+// ------------------------------------------------------
+model FeatureFlag {
+  id                String   @id @default(cuid())
+  key               String   @unique 
+  name              String   
+  description       String?
+  isEnabled         Boolean  @default(false)
+  rolloutPercentage Int      @default(0) 
+  updatedAt         DateTime @updatedAt
+}
+
+// ------------------------------------------------------
+// 7. Notifications Model
+// ------------------------------------------------------
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   @default("SYSTEM") // Controlled: "STREAK_REMINDER" | "NEW_LESSON" | "ACHIEVEMENT" | "SYSTEM" | "LEADERBOARD"
+  title     String
+  message   String
+  link      String?  
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, isRead]) 
+  @@index([createdAt])
+}
+
+model XPTransaction {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  amount      Int
+  reason      String
+  referenceId String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([reason])
+  @@unique([userId, reason, referenceId])
+}
+
+// =========== BLOG SYSTEM ===========
+
+model BlogPost {
+  id              String   @id @default(cuid())
+  title           String
+  slug            String   @unique
+  excerpt         String   // Card pe dikhne wala short description
+  content         String   // Markdown, full article
+
+  category        String   @default("General") // e.g., "Data Science", "Cybersecurity"
+
+  isPublished     Boolean  @default(false)
+  isAiDraft       Boolean  @default(false)   // AI-generated draft hai to true
+
+  authorName      String   @default("SRS Tech Team")
+  coverImage      String?  // UploadThing se image URL
+
+  metaTitle       String?  // SEO
+  metaDescription String?  // SEO
+
+  views           Int      @default(0)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Queries ko fast karne ke liye index
+  @@index([isPublished, category])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  email     String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([email])
+  @@index([expiresAt])
+}
